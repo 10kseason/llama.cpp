@@ -71,6 +71,7 @@ struct llama_hparams {
     uint32_t luna_prelude_layers  = 0;
     uint32_t luna_msg_bottleneck  = 0;
     uint32_t luna_gate_bottleneck = 0;
+    float    luna_norm_eps        = 0.0f;
 
     // different head size for full_attention and SWA layers
     uint32_t n_embd_head_k_full; // dimension of keys (d_k). d_q is assumed to be the same, but there are n_head q heads, and only n_head_kv k-v heads

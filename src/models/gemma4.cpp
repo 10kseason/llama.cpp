@@ -19,10 +19,25 @@ void llama_model_gemma4::load_arch_hparams(llama_model_loader & ml) {
     ml.get_key(LLM_KV_ATTENTION_VALUE_LENGTH_SWA,  hparams.n_embd_head_v_swa);
     ml.get_key(LLM_KV_FINAL_LOGIT_SOFTCAPPING,     hparams.f_final_logit_softcapping, false);
 
-    // Optional LUNA Recursive Growth metadata (0 for standard Gemma 4 models)
+    // Optional LUNA Recursive Growth metadata (supports both `gemma4.luna.*` and `luna-recursive.recursion.*`)
     ml.get_key(LLM_KV_LUNA_PRELUDE_LAYERS,         hparams.luna_prelude_layers,  false);
     ml.get_key(LLM_KV_LUNA_MSG_BOTTLENECK,         hparams.luna_msg_bottleneck,  false);
     ml.get_key(LLM_KV_LUNA_GATE_BOTTLENECK,        hparams.luna_gate_bottleneck, false);
+    if (hparams.luna_msg_bottleneck == 0) {
+        ml.get_key(LLM_KV_LUNA_RECURSION_MSG_BOTTLENECK,  hparams.luna_msg_bottleneck,  false);
+    }
+    if (hparams.luna_gate_bottleneck == 0) {
+        ml.get_key(LLM_KV_LUNA_RECURSION_GATE_BOTTLENECK, hparams.luna_gate_bottleneck, false);
+    }
+    ml.get_key(LLM_KV_LUNA_RECURSION_NORM_EPS,     hparams.luna_norm_eps,        false);
+    bool luna_shared_core = false;
+    ml.get_key(LLM_KV_LUNA_RECURSION_SHARED_CORE,  luna_shared_core,             false);
+    if (luna_shared_core) {
+        throw std::runtime_error("luna-recursive shared_core=true is not yet supported in llama_model_gemma4");
+    }
+    if (hparams.luna_prelude_layers == 0 && hparams.luna_msg_bottleneck > 0 && hparams.n_layer_kv_from_start > 0) {
+        hparams.luna_prelude_layers = (uint32_t) hparams.n_layer_kv_from_start;
+    }
 
     switch (hparams.n_layer()) {
         case 30: type = LLM_TYPE_26B_A4B; break;
@@ -139,8 +154,15 @@ void llama_model_gemma4::load_arch_tensors(llama_model_loader &) {
             layer.luna_msg_down = create_tensor(
                     tn(LLM_TENSOR_LUNA_MSG_DOWN, "weight", i), {n_embd, hparams.luna_msg_bottleneck}, TENSOR_NOT_REQUIRED);
             if (layer.luna_msg_down != nullptr) {
-                layer.luna_norm_anchor = create_tensor(tn(LLM_TENSOR_LUNA_NORM_ANCHOR, "weight", i), {n_embd}, 0);
-                layer.luna_norm_prev   = create_tensor(tn(LLM_TENSOR_LUNA_NORM_PREV,   "weight", i), {n_embd}, 0);
+                // Support both `luna_norm_anchor`/`luna_norm_prev` (gemma4.luna) and `luna_anchor_norm`/`luna_prev_norm` (luna-recursive)
+                layer.luna_norm_anchor = create_tensor(tn(LLM_TENSOR_LUNA_NORM_ANCHOR, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
+                if (layer.luna_norm_anchor == nullptr) {
+                    layer.luna_norm_anchor = create_tensor(tn(LLM_TENSOR_LUNA_ANCHOR_NORM, "weight", i), {n_embd}, 0);
+                }
+                layer.luna_norm_prev = create_tensor(tn(LLM_TENSOR_LUNA_NORM_PREV, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
+                if (layer.luna_norm_prev == nullptr) {
+                    layer.luna_norm_prev = create_tensor(tn(LLM_TENSOR_LUNA_PREV_NORM, "weight", i), {n_embd}, 0);
+                }
                 layer.luna_msg_up      = create_tensor(tn(LLM_TENSOR_LUNA_MSG_UP,      "weight", i), {hparams.luna_msg_bottleneck, n_embd}, 0);
                 layer.luna_gate_down   = create_tensor(tn(LLM_TENSOR_LUNA_GATE_DOWN,   "weight", i), {n_embd * 2, hparams.luna_gate_bottleneck}, 0);
                 layer.luna_gate_up     = create_tensor(tn(LLM_TENSOR_LUNA_GATE_UP,     "weight", i), {hparams.luna_gate_bottleneck, n_embd}, 0);
@@ -401,9 +423,10 @@ llama_model_gemma4::graph::graph(const llama_model & model, const llm_graph_para
         }
         if (luna_anchor_h0 != nullptr && model.layers[il].luna_msg_down != nullptr) {
             const auto & l = model.layers[il];
+            const float luna_eps = hparams.luna_norm_eps > 0.0f ? hparams.luna_norm_eps : hparams.f_norm_rms_eps;
 
-            ggml_tensor * norm_h0   = build_norm(luna_anchor_h0, l.luna_norm_anchor, nullptr, LLM_NORM_RMS, il);
-            ggml_tensor * norm_prev = build_norm(inpL,           l.luna_norm_prev,   nullptr, LLM_NORM_RMS, il);
+            ggml_tensor * norm_h0   = ggml_mul(ctx0, ggml_rms_norm(ctx0, luna_anchor_h0, luna_eps), l.luna_norm_anchor);
+            ggml_tensor * norm_prev = ggml_mul(ctx0, ggml_rms_norm(ctx0, inpL,           luna_eps), l.luna_norm_prev);
 
             ggml_tensor * msg = ggml_mul_mat(ctx0, l.luna_msg_down, norm_prev);
             msg = ggml_silu(ctx0, msg);
