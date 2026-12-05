@@ -809,6 +809,58 @@ class Gemma4Model(Gemma3Model):
         yield from super().modify_tensors(data_torch, name, bid)
 
 
+_LUNA_TRANSITION_SUFFIXES = frozenset(
+    {
+        "norm_anchor.weight",
+        "norm_prev.weight",
+        "msg_down.weight",
+        "msg_up.weight",
+        "gate_down.weight",
+        "gate_up.weight",
+        "gate_up.bias",
+    }
+)
+
+
+@ModelBase.register("LunaGemma4ForConditionalGeneration")
+class LunaGemma4Model(Gemma4Model):
+    """Unrolled LUNA Recursive Growth Gemma 4 (e.g. 66L with InklingMessageGate transitions)."""
+
+    model_arch = gguf.MODEL_ARCH.GEMMA4
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        cfg_path = self.dir_model / "config.json"
+        raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+        self._luna_meta = dict(raw_cfg.get("luna_recursive") or {})
+        if self._luna_meta.get("mode") != "unrolled_66l":
+            raise ValueError(f"Unsupported luna_recursive mode for GGUF conversion: {self._luna_meta!r}")
+        self._luna_transition_after = [int(x) for x in self._luna_meta["transition_after_layers"]]
+
+    def set_gguf_parameters(self):
+        super().set_gguf_parameters()
+        self.gguf_writer.add_uint32("gemma4.luna.prelude_layers", int(self._luna_meta["prelude_layers"]))
+        self.gguf_writer.add_uint32("gemma4.luna.msg_bottleneck", int(self._luna_meta["message_bottleneck"]))
+        self.gguf_writer.add_uint32("gemma4.luna.gate_bottleneck", int(self._luna_meta["gate_bottleneck"]))
+
+    def tensor_force_quant(self, name, new_name, bid, n_dims):
+        if ".luna_" in new_name:
+            return gguf.GGMLQuantizationType.F32 if n_dims <= 1 else gguf.GGMLQuantizationType.F16
+        return super().tensor_force_quant(name, new_name, bid, n_dims)
+
+    def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
+        m = re.search(r"luna_transitions\.(\d+)\.(.+)$", name)
+        if m is not None:
+            t_idx = int(m.group(1))
+            suffix = m.group(2)
+            if suffix not in _LUNA_TRANSITION_SUFFIXES:
+                raise ValueError(f"Unexpected LUNA transition tensor: {name!r}")
+            target_bid = self._luna_transition_after[t_idx]
+            yield (f"blk.{target_bid}.luna_{suffix}", data_torch)
+            return
+        yield from super().modify_tensors(data_torch, name, bid)
+
+
 @ModelBase.register("Gemma4UnifiedForConditionalGeneration")
 @ModelBase.example("hf-tiny-v2/tiny-random-Gemma4UnifiedForConditionalGeneration")
 class Gemma4UnifiedModel(Gemma4Model):
@@ -851,7 +903,7 @@ class Gemma4AssistantModel(Gemma4Model):
         self.gguf_writer.add_nextn_predict_layers(self.block_count)
 
 
-@ModelBase.register("Gemma4ForConditionalGeneration")
+@ModelBase.register("Gemma4ForConditionalGeneration", "LunaGemma4ForConditionalGeneration")
 @ModelBase.example("google/gemma-4-31B-it", "google/gemma-4-26B-A4B-it", "google/gemma-4-E2B-it")
 class Gemma4VisionAudioModel(MmprojModel):
     has_audio_encoder = True

@@ -497,6 +497,15 @@ struct llama_layer {
     struct ggml_tensor * laurel_r             = nullptr;
     struct ggml_tensor * laurel_post_norm     = nullptr;
 
+    // LUNA Recursive Growth (InklingMessageGate transition executed after block il)
+    struct ggml_tensor * luna_norm_anchor     = nullptr;
+    struct ggml_tensor * luna_norm_prev       = nullptr;
+    struct ggml_tensor * luna_msg_down        = nullptr;
+    struct ggml_tensor * luna_msg_up          = nullptr;
+    struct ggml_tensor * luna_gate_down       = nullptr;
+    struct ggml_tensor * luna_gate_up         = nullptr;
+    struct ggml_tensor * luna_gate_up_b       = nullptr;
+
     // openai-moe
     struct ggml_tensor * attn_sinks = nullptr;
 

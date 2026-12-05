@@ -19,6 +19,11 @@ void llama_model_gemma4::load_arch_hparams(llama_model_loader & ml) {
     ml.get_key(LLM_KV_ATTENTION_VALUE_LENGTH_SWA,  hparams.n_embd_head_v_swa);
     ml.get_key(LLM_KV_FINAL_LOGIT_SOFTCAPPING,     hparams.f_final_logit_softcapping, false);
 
+    // Optional LUNA Recursive Growth metadata (0 for standard Gemma 4 models)
+    ml.get_key(LLM_KV_LUNA_PRELUDE_LAYERS,         hparams.luna_prelude_layers,  false);
+    ml.get_key(LLM_KV_LUNA_MSG_BOTTLENECK,         hparams.luna_msg_bottleneck,  false);
+    ml.get_key(LLM_KV_LUNA_GATE_BOTTLENECK,        hparams.luna_gate_bottleneck, false);
+
     switch (hparams.n_layer()) {
         case 30: type = LLM_TYPE_26B_A4B; break;
         case 35: type = LLM_TYPE_E2B; break;
@@ -128,6 +133,20 @@ void llama_model_gemma4::load_arch_tensors(llama_model_loader &) {
             layer.per_layer_proj       = create_tensor(tn(LLM_TENSOR_PER_LAYER_PROJ,      "weight", i), {n_embd_per_layer, n_embd}, 0);
             layer.per_layer_post_norm  = create_tensor(tn(LLM_TENSOR_PER_LAYER_POST_NORM, "weight", i), {n_embd}, 0);
         }
+
+        // LUNA Recursive Growth: optional InklingMessageGate transition attached to pass-boundary blocks
+        if (hparams.luna_prelude_layers > 0 && hparams.luna_msg_bottleneck > 0 && hparams.luna_gate_bottleneck > 0) {
+            layer.luna_msg_down = create_tensor(
+                    tn(LLM_TENSOR_LUNA_MSG_DOWN, "weight", i), {n_embd, hparams.luna_msg_bottleneck}, TENSOR_NOT_REQUIRED);
+            if (layer.luna_msg_down != nullptr) {
+                layer.luna_norm_anchor = create_tensor(tn(LLM_TENSOR_LUNA_NORM_ANCHOR, "weight", i), {n_embd}, 0);
+                layer.luna_norm_prev   = create_tensor(tn(LLM_TENSOR_LUNA_NORM_PREV,   "weight", i), {n_embd}, 0);
+                layer.luna_msg_up      = create_tensor(tn(LLM_TENSOR_LUNA_MSG_UP,      "weight", i), {hparams.luna_msg_bottleneck, n_embd}, 0);
+                layer.luna_gate_down   = create_tensor(tn(LLM_TENSOR_LUNA_GATE_DOWN,   "weight", i), {n_embd * 2, hparams.luna_gate_bottleneck}, 0);
+                layer.luna_gate_up     = create_tensor(tn(LLM_TENSOR_LUNA_GATE_UP,     "weight", i), {hparams.luna_gate_bottleneck, n_embd}, 0);
+                layer.luna_gate_up_b   = create_tensor(tn(LLM_TENSOR_LUNA_GATE_UP,     "bias",   i), {n_embd}, 0);
+            }
+        }
     }
 }
 
@@ -171,6 +190,8 @@ llama_model_gemma4::graph::graph(const llama_model & model, const llm_graph_para
         // inp_per_layer shape: [n_embd_per_layer, n_tokens, n_layer]
         inp_per_layer = project_per_layer_inputs(inpL, inp_per_layer);
     }
+
+    ggml_tensor * luna_anchor_h0 = nullptr;
 
     for (int il = 0; il < n_layer; ++il) {
         const int64_t n_embd_head = hparams.n_embd_head_k(il);
@@ -372,6 +393,32 @@ llama_model_gemma4::graph::graph(const llama_model & model, const llm_graph_para
 
         // input for next layer
         inpL = cur;
+
+        // LUNA Recursive Growth: preserve Prelude anchor h0 and apply InklingMessageGate at pass boundaries
+        if (hparams.luna_prelude_layers > 0 && il == (int) hparams.luna_prelude_layers - 1) {
+            luna_anchor_h0 = inpL;
+            cb(luna_anchor_h0, "luna_anchor_h0", il);
+        }
+        if (luna_anchor_h0 != nullptr && model.layers[il].luna_msg_down != nullptr) {
+            const auto & l = model.layers[il];
+
+            ggml_tensor * norm_h0   = build_norm(luna_anchor_h0, l.luna_norm_anchor, nullptr, LLM_NORM_RMS, il);
+            ggml_tensor * norm_prev = build_norm(inpL,           l.luna_norm_prev,   nullptr, LLM_NORM_RMS, il);
+
+            ggml_tensor * msg = ggml_mul_mat(ctx0, l.luna_msg_down, norm_prev);
+            msg = ggml_silu(ctx0, msg);
+            msg = ggml_mul_mat(ctx0, l.luna_msg_up, msg);
+
+            ggml_tensor * gate_in = ggml_concat(ctx0, norm_h0, norm_prev, 0);
+            ggml_tensor * gate = ggml_mul_mat(ctx0, l.luna_gate_down, gate_in);
+            gate = ggml_silu(ctx0, gate);
+            gate = ggml_mul_mat(ctx0, l.luna_gate_up, gate);
+            gate = ggml_add(ctx0, gate, l.luna_gate_up_b);
+            gate = ggml_sigmoid(ctx0, gate);
+
+            inpL = ggml_add(ctx0, luna_anchor_h0, ggml_mul(ctx0, gate, msg));
+            cb(inpL, "luna_transition_out", il);
+        }
     }
     cur = inpL;
 

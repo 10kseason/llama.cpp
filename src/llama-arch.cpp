@@ -291,6 +291,10 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
     { LLM_KV_ATTENTION_SHARED_KV_LAYERS,             "%s.attention.shared_kv_layers"             },
     { LLM_KV_ATTENTION_RECURRENT_LAYERS,             "%s.attention.recurrent_layers"             },
 
+    { LLM_KV_LUNA_PRELUDE_LAYERS,                    "%s.luna.prelude_layers"                    },
+    { LLM_KV_LUNA_MSG_BOTTLENECK,                    "%s.luna.msg_bottleneck"                    },
+    { LLM_KV_LUNA_GATE_BOTTLENECK,                   "%s.luna.gate_bottleneck"                   },
+
     { LLM_KV_HYPER_CONNECTION_COUNT,                 "%s.hyper_connection.count"                 },
     { LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,   "%s.hyper_connection.sinkhorn_iterations"   },
     { LLM_KV_HYPER_CONNECTION_EPSILON,               "%s.hyper_connection.epsilon"               },
@@ -562,6 +566,12 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
     { LLM_TENSOR_LAUREL_L,                               "blk.%d.laurel_l" },
     { LLM_TENSOR_LAUREL_R,                               "blk.%d.laurel_r" },
     { LLM_TENSOR_LAUREL_POST_NORM,                       "blk.%d.laurel_post_norm" },
+    { LLM_TENSOR_LUNA_NORM_ANCHOR,                       "blk.%d.luna_norm_anchor" },
+    { LLM_TENSOR_LUNA_NORM_PREV,                         "blk.%d.luna_norm_prev" },
+    { LLM_TENSOR_LUNA_MSG_DOWN,                          "blk.%d.luna_msg_down" },
+    { LLM_TENSOR_LUNA_MSG_UP,                            "blk.%d.luna_msg_up" },
+    { LLM_TENSOR_LUNA_GATE_DOWN,                         "blk.%d.luna_gate_down" },
+    { LLM_TENSOR_LUNA_GATE_UP,                           "blk.%d.luna_gate_up" },
     { LLM_TENSOR_DENSE_2_OUT,                            "dense_2" },
     { LLM_TENSOR_DENSE_3_OUT,                            "dense_3" },
     { LLM_TENSOR_FFN_NORM_EXPS,                          "blk.%d.ffn_norm_exps" },
@@ -915,6 +925,13 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
     {LLM_TENSOR_LAUREL_L,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
     {LLM_TENSOR_LAUREL_R,                   {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
     {LLM_TENSOR_LAUREL_POST_NORM,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+    // LUNA Recursive Growth (InklingMessageGate transitions)
+    {LLM_TENSOR_LUNA_NORM_ANCHOR,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+    {LLM_TENSOR_LUNA_NORM_PREV,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+    {LLM_TENSOR_LUNA_MSG_DOWN,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+    {LLM_TENSOR_LUNA_MSG_UP,                {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+    {LLM_TENSOR_LUNA_GATE_DOWN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
+    {LLM_TENSOR_LUNA_GATE_UP,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL_MAT}},
     // this tensor is loaded for T5, but never used
     {LLM_TENSOR_DEC_CROSS_ATTN_REL_B,       {LLM_TENSOR_LAYER_REPEATING, GGML_OP_NONE}},
     {LLM_TENSOR_CONV1D,                     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_IM2COL}},

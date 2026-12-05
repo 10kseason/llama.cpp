@@ -296,6 +296,11 @@ enum llm_kv {
     LLM_KV_ATTENTION_SHARED_KV_LAYERS,
     LLM_KV_ATTENTION_RECURRENT_LAYERS,
 
+    // LUNA Recursive Growth (optional anchor-preserving inter-pass transitions)
+    LLM_KV_LUNA_PRELUDE_LAYERS,
+    LLM_KV_LUNA_MSG_BOTTLENECK,
+    LLM_KV_LUNA_GATE_BOTTLENECK,
+
     LLM_KV_HYPER_CONNECTION_COUNT,
     LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,
     LLM_KV_HYPER_CONNECTION_EPSILON,
@@ -502,6 +507,12 @@ enum llm_tensor {
     LLM_TENSOR_LAUREL_L,             // gemma3n
     LLM_TENSOR_LAUREL_R,             // gemma3n
     LLM_TENSOR_LAUREL_POST_NORM,     // gemma3n
+    LLM_TENSOR_LUNA_NORM_ANCHOR,     // gemma4 LUNA recursive
+    LLM_TENSOR_LUNA_NORM_PREV,       // gemma4 LUNA recursive
+    LLM_TENSOR_LUNA_MSG_DOWN,        // gemma4 LUNA recursive
+    LLM_TENSOR_LUNA_MSG_UP,          // gemma4 LUNA recursive
+    LLM_TENSOR_LUNA_GATE_DOWN,       // gemma4 LUNA recursive
+    LLM_TENSOR_LUNA_GATE_UP,         // gemma4 LUNA recursive
     LLM_TENSOR_SSM_IN,
     LLM_TENSOR_SSM_CONV1D,
     LLM_TENSOR_SSM_X,
